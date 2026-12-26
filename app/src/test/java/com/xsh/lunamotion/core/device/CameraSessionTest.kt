@@ -196,6 +196,67 @@ class CameraSessionTest {
         }
     }
 
+    @Test
+    fun `FR-013 首包cmd8超时快速失败后新TCP会话可正常建立`() = runBlocking {
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
+            val transport1 = TcpTransport("127.0.0.1", server.localPort)
+            val session1 = CameraSession("test", transport1, Dispatchers.IO, CameraSession.Callbacks(), "demo")
+            val attempt1 = async(Dispatchers.IO) {
+                try {
+                    session1.runOnce()
+                    ""
+                } catch (error: IOException) {
+                    error.message.orEmpty()
+                }
+            }
+            server.accept().use { peer1 ->
+                peer1.soTimeout = 5_000
+                val preface = ByteArray(17)
+                java.io.DataInputStream(peer1.getInputStream()).readFully(preface)
+                peer1.getOutputStream().write(Ucd2.heartbeatPacket(0))
+                val parser = Reassembler()
+                val seenFrames = mutableListOf<com.xsh.lunamotion.core.protocol.Frame>()
+                val buffer = ByteArray(64)
+                while (seenFrames.size < 2) {
+                    val read = peer1.getInputStream().read(buffer)
+                    assertTrue(read > 0)
+                    seenFrames.addAll(parser.feed(buffer, read))
+                }
+                assertEquals(Ucd2.TYPE_HEARTBEAT, seenFrames[0].frameType)
+                assertEquals(1, seenFrames[0].sequence)
+                assertEquals(Luna.CMD_GET_OPTIONS, seenFrames[1].plainMessage()?.code)
+                assertEquals(2, seenFrames[1].sequence)
+                // Deliberately withhold reply to verify bounded fast timeout (< 4.5s).
+                val failureMessage = withTimeout(4_500) { attempt1.await() }
+                assertTrue(failureMessage.contains("command 8 timed out"))
+            }
+
+            val ready = CompletableDeferred<Unit>()
+            val transport2 = TcpTransport("127.0.0.1", server.localPort)
+            val session2 = CameraSession(
+                "test",
+                transport2,
+                Dispatchers.IO,
+                CameraSession.Callbacks(onConnected = { ready.complete(Unit) }),
+                "demo",
+            )
+            val attempt2 = async(Dispatchers.IO) {
+                try {
+                    session2.runOnce()
+                } catch (_: IOException) {
+                    // Expected on peer2 close.
+                }
+            }
+            server.accept().use { peer2 ->
+                peer2.soTimeout = 4_000
+                Camera(peer2).connect()
+                withTimeout(2_000) { ready.await() }
+            }
+            withTimeout(1_000) { attempt2.await() }
+        }
+    }
+
     private fun withCamera(
         onZoom: ((Double?) -> Unit)? = null,
         test: suspend CoroutineScope.(CameraSession, Camera) -> Unit,

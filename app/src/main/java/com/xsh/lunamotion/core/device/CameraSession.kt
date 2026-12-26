@@ -124,6 +124,8 @@ class CameraSession(
             worker { watchdog() }
             withTimeoutOrNull(GREETING_TIMEOUT_MS) { greeting.await() }
                 ?: throw IOException("TCP greeting timeout")
+            // Enqueue the initial heartbeat before authorize() so wire order is deterministic.
+            writer.heartbeat()
             worker { heartbeatLoop() }
             val info = authorize()
             refreshStatus()
@@ -142,16 +144,16 @@ class CameraSession(
     private suspend fun authorize(): DeviceInfo {
         callbacks.onPhase(Phase.Authorizing)
         val options = Luna.getOptionsBody(listOf(Luna.OPT_MODEL, Luna.OPT_FIRMWARE, Luna.OPT_SERIAL))
-        val info = Luna.parseDeviceReply(request(Luna.CMD_GET_OPTIONS, options).body)
+        val info = Luna.parseDeviceReply(request(Luna.CMD_GET_OPTIONS, options, AUTHORIZE_TIMEOUT_MS).body)
             ?: throw IOException("Device info reply missing")
         require(MODEL_PREFIX in info.model) { "Unexpected model: ${info.model}" }
         require(expectedSerial.isEmpty() || info.serial == expectedSerial) { "BLE and TCP camera mismatch" }
         val status = Luna.parseAuthorizationStatus(
-            request(Luna.CMD_CHECK_AUTHORIZATION, Luna.checkAuthBody(identity)).body,
+            request(Luna.CMD_CHECK_AUTHORIZATION, Luna.checkAuthBody(identity), AUTHORIZE_TIMEOUT_MS).body,
         )
         require(status == AUTH_STATUS_OK) { "authorization failed (status $status)" }
         callbacks.onPhase(Phase.WakingGimbal)
-        request(Luna.CMD_SET_ACCESS_CAMERA_FILE_STATE, Luna.wakeGimbalBody())
+        request(Luna.CMD_SET_ACCESS_CAMERA_FILE_STATE, Luna.wakeGimbalBody(), AUTHORIZE_TIMEOUT_MS)
         return info
     }
 
@@ -380,8 +382,8 @@ class CameraSession(
 
     private suspend fun heartbeatLoop() {
         while (true) {
-            writer.heartbeat()
             delay(HEARTBEAT_INTERVAL_MS)
+            writer.heartbeat()
         }
     }
 
@@ -402,10 +404,10 @@ class CameraSession(
         }
     }
 
-    private suspend fun request(code: Int, body: ByteArray): Ucd2Message =
-        exchange(code, body) ?: throw IOException("missing reply for command $code")
+    private suspend fun request(code: Int, body: ByteArray, timeoutMs: Long = timeoutFor(code)): Ucd2Message =
+        exchange(code, body, timeoutMs) ?: throw IOException("missing reply for command $code")
 
-    private suspend fun exchange(code: Int, body: ByteArray): Ucd2Message? {
+    private suspend fun exchange(code: Int, body: ByteArray, timeoutMs: Long = timeoutFor(code)): Ucd2Message? {
         val identifier = writer.nextId()
         val deferred = CompletableDeferred<Ucd2Message>()
         pending[identifier] = deferred
@@ -413,7 +415,7 @@ class CameraSession(
         try {
             failedIfClosed()
             writer.enqueue(identifier, code, body)
-            val reply = withTimeoutOrNull(timeoutFor(code)) { deferred.await() }
+            val reply = withTimeoutOrNull(timeoutMs) { deferred.await() }
             val elapsed = System.nanoTime() - since
             if (code == Luna.CMD_GET_STATUS) pressure.observeReply(elapsed)
             if (code == Luna.CMD_LIVE_START || code == Luna.CMD_LIVE_STOP) {
@@ -443,7 +445,8 @@ class CameraSession(
         }
 
         const val TAG = "CameraSession"
-        const val GREETING_TIMEOUT_MS = 8_000L
+        const val GREETING_TIMEOUT_MS = 5_000L
+        const val AUTHORIZE_TIMEOUT_MS = 3_500L
         const val REQUEST_TIMEOUT_MS = 8_000L
         const val HEARTBEAT_INTERVAL_MS = 2_000L
         const val MAX_MISSED_POLLS = 3

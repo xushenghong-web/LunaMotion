@@ -47,7 +47,40 @@ data class ProvisionSteps(
     val s5: StepState = StepState.Pending,
     val connecting: Boolean = false,
     val errorKey: String? = null,
-)
+) {
+    companion object {
+        const val STEP_SCAN = 1
+        const val STEP_KEYX = 2
+        const val STEP_CONFIRM = 3
+        const val STEP_WIFI = 4
+        const val STEP_TCP = 5
+        private const val STEP_DONE = 6
+
+        /**
+         * Builds a consistent 5-step snapshot where every step strictly before
+         * [step] is [StepState.Done] (cyan), [step] itself is [StepState.Active]
+         * (orange), and later steps stay [StepState.Pending].
+         */
+        fun atStep(step: Int, connecting: Boolean = true, errorKey: String? = null): ProvisionSteps {
+            fun stateFor(index: Int): StepState = when {
+                index < step -> StepState.Done
+                index == step -> StepState.Active
+                else -> StepState.Pending
+            }
+            return ProvisionSteps(
+                s1 = stateFor(STEP_SCAN),
+                s2 = stateFor(STEP_KEYX),
+                s3 = stateFor(STEP_CONFIRM),
+                s4 = stateFor(STEP_WIFI),
+                s5 = stateFor(STEP_TCP),
+                connecting = connecting,
+                errorKey = errorKey,
+            )
+        }
+
+        fun completed(): ProvisionSteps = atStep(STEP_DONE, connecting = false, errorKey = null)
+    }
+}
 
 /** P2 top-bar + record state; mirrors UI-SPEC states.P2 vars. Link text is
  *  composed from string resources by the UI (connected vs reconnecting). */

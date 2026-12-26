@@ -32,12 +32,21 @@ class WifiLink(context: Context) {
     }
 
     /** Keep a single callback per association. Do not treat onAvailable alone as a DHCP lease. */
-    suspend fun connectToCameraAp(ssid: String, password: String, timeoutMs: Long = JOIN_TIMEOUT_MS): Network {
+    suspend fun connectToCameraAp(
+        ssid: String,
+        password: String,
+        timeoutMs: Long = JOIN_TIMEOUT_MS,
+        allowExisting: Boolean = true,
+    ): Network {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             throw WifiJoinException("camera AP join requires Android 10+")
         }
+        val currentExisting = if (allowExisting) existingCamera(ssid) else null
+        if (currentExisting != null && selected.value == currentExisting) {
+            return currentExisting
+        }
         release()
-        val existing = existingCamera(ssid)
+        val existing = if (allowExisting) existingCamera(ssid) else null
         val builder = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)

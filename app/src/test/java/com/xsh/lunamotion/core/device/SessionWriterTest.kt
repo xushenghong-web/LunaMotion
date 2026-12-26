@@ -41,7 +41,7 @@ class SessionWriterTest {
         runCurrent()
         val parser = Reassembler()
         val frames = writes.flatMap { parser.feed(it) }
-        assertEquals(listOf(0, 1, 2, 3), frames.map { it.sequence })
+        assertEquals(listOf(1, 2, 3, 4), frames.map { it.sequence })
         assertEquals(Ucd2.TYPE_HEARTBEAT, frames[1].frameType)
         val commands = frames.mapNotNull { it.plainMessage() }
         assertEquals(listOf(3, 4, 226), commands.map { it.code })

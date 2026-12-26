@@ -215,16 +215,15 @@ class RealCameraRepository(
     // ---- provisioning pipeline (FR-001..FR-003) ------------------------------
 
     private suspend fun runProvisioning() {
-        mutableSteps.value = ProvisionSteps(s1 = StepState.Active, connecting = true)
+        mutableSteps.value = ProvisionSteps.atStep(ProvisionSteps.STEP_SCAN)
         val outcome = suspendRunCatching {
             val candidate = scanForCamera()
-            mutableSteps.value = mutableSteps.value.copy(s1 = StepState.Done, s2 = StepState.Active)
+            mutableSteps.value = ProvisionSteps.atStep(ProvisionSteps.STEP_KEYX)
             val device = bluetoothDevice(candidate.address)
             val result = provisioner.provision(device, identityStore.identity) { stage -> onProvisionStage(stage) }
             identityStore.saveCredentials(result.wifi.ssid, result.wifi.password, result.device.firmware)
-            mutableSteps.value = mutableSteps.value.copy(s4 = StepState.Done, s5 = StepState.Active)
-            wifiLink.connectToCameraAp(result.wifi.ssid, result.wifi.password)
-            runSessionLoop(result.device.serial)
+            mutableSteps.value = ProvisionSteps.atStep(ProvisionSteps.STEP_TCP)
+            runSessionLoop(result.device.serial, candidate.address)
         }
         outcome.onFailure { error ->
             if (error is CancellationException) throw error
@@ -233,51 +232,144 @@ class RealCameraRepository(
     }
 
     private fun onProvisionStage(stage: BleProvisioner.Stage) {
-        when (stage) {
-            BleProvisioner.Stage.GREETING, BleProvisioner.Stage.KEY_EXCHANGE ->
-                mutableSteps.value = mutableSteps.value.copy(s2 = StepState.Active)
-            BleProvisioner.Stage.AWAITING_APPROVAL ->
-                mutableSteps.value = mutableSteps.value.copy(s2 = StepState.Done, s3 = StepState.Active)
-            BleProvisioner.Stage.WIFI_CREDENTIALS ->
-                mutableSteps.value = mutableSteps.value.copy(s3 = StepState.Done, s4 = StepState.Active)
+        val step = when (stage) {
+            BleProvisioner.Stage.GREETING, BleProvisioner.Stage.KEY_EXCHANGE -> ProvisionSteps.STEP_KEYX
+            BleProvisioner.Stage.AWAITING_APPROVAL -> ProvisionSteps.STEP_CONFIRM
+            BleProvisioner.Stage.WIFI_CREDENTIALS -> ProvisionSteps.STEP_WIFI
         }
+        mutableSteps.value = ProvisionSteps.atStep(step)
     }
 
-    private suspend fun scanForCamera(): BleCandidate {
-        val candidates = withTimeout(SCAN_TOTAL_TIMEOUT_MS) {
+    private suspend fun scanForCamera(durationMs: Long = SCAN_DURATION_MS): BleCandidate {
+        val candidates = withTimeout(durationMs + SCAN_TIMEOUT_SLACK_MS) {
             suspendCancellableCoroutine<List<BleCandidate>> { continuation ->
-                val handle = ScannerHandle(context, SCAN_DURATION_MS) { found ->
+                val handle = ScannerHandle(context, durationMs) { found ->
                     if (continuation.isActive) continuation.resume(found)
                 }
                 continuation.invokeOnCancellation { handle.finish() }
             }
         }
+        L.i(TAG, "BLE scan found ${candidates.size} candidate(s)")
         return candidates.firstOrNull() ?: throw BleException("no BE80 advertiser found")
     }
 
+    private class RetryState {
+        var retryMs: Long = FIRST_RETRY_MS
+        var initialAttempts: Int = 0
+        var tcpFailsOnNet: Int = 0
+        var wifiFails: Int = 0
+        var lastBleWakeAt: Int = 0
+
+        fun resetAfterConnected() {
+            retryMs = FIRST_RETRY_MS
+            tcpFailsOnNet = 0
+            wifiFails = 0
+            lastBleWakeAt = 0
+        }
+    }
+
     /** TCP session + reconnect loop (FR-013); runs until [shutdown] or failure. */
-    private suspend fun runSessionLoop(serial: String) {
+    private suspend fun runSessionLoop(serial: String, bleAddress: String? = null) {
         val credentials = checkNotNull(identityStore.credentials()) { "No Wi-Fi credentials" }
         mutableControl.update { it.copy(firmware = credentials.firmware.orEmpty()) }
-        var retryMs = FIRST_RETRY_MS
+        var currentSerial = serial
+        val retry = RetryState()
         while (!stopped.get()) {
-            val outcome = suspendRunCatching {
-                val network = wifiLink.network.value
-                    ?: wifiLink.connectToCameraAp(credentials.ssid, credentials.password)
-                runConnected(network, serial)
-            }
-            outcome.onFailure { error ->
+            val activeCreds = identityStore.credentials() ?: credentials
+            val reconnecting = mutableSteps.value.s5 == StepState.Done
+            val forceRejoin = retry.tcpFailsOnNet >= MAX_TCP_FAILS_ON_SAME_NET
+            var stepError: Throwable? = null
+            suspendRunCatching {
+                val network = acquireNetwork(activeCreds, reconnecting, forceRejoin)
+                runConnected(network, currentSerial)
+            }.onFailure { error ->
                 if (error is IllegalArgumentException) throw error
+                stepError = error
                 L.w(TAG, "session interrupted: ${error.message}")
             }
             if (stopped.get()) return
-            if (mutableSteps.value.s5 != StepState.Done) throw BleException("tcp session never connected")
-            if (mutablePhase.value == AppPhase.Connected) retryMs = FIRST_RETRY_MS
-            mutablePhase.value = AppPhase.Reconnecting
-            mutableControl.update { it.copy(offline = true, zoom = null) }
-            delay(retryMs)
-            retryMs = minOf(retryMs * 2, MAX_RETRY_MS)
+            if (!reconnecting) {
+                handleInitialFailure(retry, stepError)
+            } else {
+                handleReconnectPause(retry, stepError, bleAddress)?.let { currentSerial = it }
+            }
         }
+    }
+
+    private suspend fun acquireNetwork(
+        credentials: IdentityStore.SavedCredentials,
+        reconnecting: Boolean,
+        forceRejoin: Boolean,
+    ): Network {
+        val cached = if (forceRejoin) null else wifiLink.network.value
+        return cached ?: wifiLink.connectToCameraAp(
+            ssid = credentials.ssid,
+            password = credentials.password,
+            timeoutMs = if (reconnecting) RECONNECT_JOIN_TIMEOUT_MS else INITIAL_JOIN_TIMEOUT_MS,
+            allowExisting = !forceRejoin,
+        )
+    }
+
+    private suspend fun handleInitialFailure(retry: RetryState, error: Throwable?) {
+        retry.initialAttempts++
+        if (error is WifiLink.WifiJoinException) {
+            wifiLink.release()
+        } else {
+            retry.tcpFailsOnNet++
+            if (retry.tcpFailsOnNet >= MAX_TCP_FAILS_ON_SAME_NET) wifiLink.release()
+        }
+        if (retry.initialAttempts >= INITIAL_CONNECT_ATTEMPTS) {
+            if (error is WifiLink.WifiJoinException) throw error
+            throw BleException("tcp session never connected", error)
+        }
+        delay(if (error is WifiLink.WifiJoinException) WIFI_RETRY_DELAY_MS else INITIAL_RETRY_MS)
+    }
+
+    private suspend fun handleReconnectPause(
+        retry: RetryState,
+        error: Throwable?,
+        bleAddress: String?,
+    ): String? {
+        if (mutablePhase.value == AppPhase.Connected) retry.resetAfterConnected()
+        mutablePhase.value = AppPhase.Reconnecting
+        mutableControl.update { it.copy(offline = true, zoom = null) }
+        var refreshedSerial: String? = null
+        if (error is WifiLink.WifiJoinException) {
+            wifiLink.release()
+            retry.wifiFails++
+            delay(maxOf(retry.retryMs, WIFI_RETRY_DELAY_MS))
+            if (retry.wifiFails - retry.lastBleWakeAt >= WIFI_FAILS_BEFORE_BLE_WAKE) {
+                retry.lastBleWakeAt = retry.wifiFails
+                refreshedSerial = tryBleWake(bleAddress)
+            }
+        } else {
+            retry.wifiFails = 0
+            retry.tcpFailsOnNet++
+            if (retry.tcpFailsOnNet >= MAX_TCP_FAILS_ON_SAME_NET) wifiLink.release()
+            delay(retry.retryMs)
+        }
+        retry.retryMs = minOf(retry.retryMs * 2, MAX_RETRY_MS)
+        return refreshedSerial
+    }
+
+    private suspend fun tryBleWake(preferredAddress: String?): String? {
+        L.i(TAG, "attempting BLE wake/refresh after repeated Wi-Fi unavailable")
+        val outcome = suspendRunCatching {
+            val address = scanForCamera(BLE_WAKE_SCAN_MS).address
+            val device = bluetoothDevice(address)
+            val result = provisioner.provision(device, identityStore.identity)
+            identityStore.saveCredentials(result.wifi.ssid, result.wifi.password, result.device.firmware)
+            mutableControl.update { it.copy(firmware = result.device.firmware) }
+            L.i(TAG, "BLE wake refreshed AP=${result.wifi.ssid}")
+            result.device.serial
+        }.onFailure { error ->
+            if (error !is SecurityException && error !is BleException && error !is IllegalArgumentException) {
+                L.w(TAG, "BLE wake failed: ${error.message}")
+            } else {
+                L.d(TAG, "BLE wake unavailable (preferred=$preferredAddress): ${error.message}")
+            }
+        }
+        return outcome.getOrNull()
     }
 
     /** Keep a valid DHCP lease across TCP failures. Each socket belongs to just one attempt. */
@@ -315,9 +407,7 @@ class RealCameraRepository(
             )
             mutableControl.update { it.copy(firmware = info.firmware, offline = false, zoom = null) }
             mutablePhase.value = AppPhase.Connected
-            mutableSteps.value = mutableSteps.value.copy(
-                s5 = StepState.Done, connecting = false, errorKey = null,
-            )
+            mutableSteps.value = ProvisionSteps.completed()
             L.i(TAG, "connected: ${info.model} fw ${info.firmware}")
         },
         onZoom = { scale -> mutableControl.update { it.copy(zoom = scale) } },
@@ -436,12 +526,20 @@ class RealCameraRepository(
     private companion object {
         const val TAG = "CameraRepo"
         const val METRICS_PERIOD_MS = 5_000L
-        const val FIRST_RETRY_MS = 350L
+        const val INITIAL_CONNECT_ATTEMPTS = 4
+        const val INITIAL_RETRY_MS = 800L
+        const val FIRST_RETRY_MS = 1_000L
         const val MAX_RETRY_MS = 5_000L
+        const val WIFI_RETRY_DELAY_MS = 2_500L
+        const val MAX_TCP_FAILS_ON_SAME_NET = 2
+        const val WIFI_FAILS_BEFORE_BLE_WAKE = 3
+        const val INITIAL_JOIN_TIMEOUT_MS = 45_000L
+        const val RECONNECT_JOIN_TIMEOUT_MS = 20_000L
         const val HOST = "192.168.42.1"
         const val PORT = 6666
         const val SCAN_DURATION_MS = 20_000L
-        const val SCAN_TOTAL_TIMEOUT_MS = 25_000L
+        const val BLE_WAKE_SCAN_MS = 4_500L
+        const val SCAN_TIMEOUT_SLACK_MS = 5_000L
         const val GRF_ON_TARGET = 0L
 
         /** BACK_CENTER mechanical settle time before rebinding. */

@@ -24,6 +24,7 @@ import com.xsh.lunamotion.core.protocol.Ucd2
 import com.xsh.lunamotion.core.protocol.Ucd2Message
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -457,6 +458,26 @@ class BleProvisioner(private val context: Context) {
         identity: String,
         onStage: (Stage) -> Unit = {},
     ): Result {
+        var lastError: BleException? = null
+        repeat(PROVISION_ATTEMPTS) { attempt ->
+            try {
+                return provisionOnce(device, identity, onStage)
+            } catch (error: BleException) {
+                lastError = error
+                if (attempt + 1 < PROVISION_ATTEMPTS) {
+                    L.w(TAG, "BLE attempt ${attempt + 1} failed (${error.message}), retrying")
+                    delay(PROVISION_RETRY_DELAY_MS)
+                }
+            }
+        }
+        throw checkNotNull(lastError)
+    }
+
+    private suspend fun provisionOnce(
+        device: BluetoothDevice,
+        identity: String,
+        onStage: (Stage) -> Unit,
+    ): Result {
         val session = GattSession(context)
         try {
             L.i(TAG, "GATT connect start")
@@ -523,6 +544,8 @@ class BleProvisioner(private val context: Context) {
         const val EXPECTED_MODEL = "Insta360 Luna Ultra"
         const val AUTH_STATUS_NEW_IDENTITY = 1L
         const val TAG = "BleProvisioner"
+        private const val PROVISION_ATTEMPTS = 2
+        private const val PROVISION_RETRY_DELAY_MS = 1_000L
 
         /** BLE scan callback; collects BE80 advertisers until [scan] closes it. */
         fun scanOnce(

@@ -67,7 +67,8 @@ internal class SessionWriter(
                 zoom.onReceiveCatching { it.getOrNull() }
             } ?: continue
             if (!closed && valid(command)) {
-                val seq = sequence++ and SEQUENCE_MASK
+                // First UCD2 frame must carry sequence 1, never 0: camera silently drops sequence 0.
+                val seq = ++sequence and SEQUENCE_MASK
                 val packet = if (command.id == 0) {
                     Ucd2.heartbeatPacket(seq)
                 } else {

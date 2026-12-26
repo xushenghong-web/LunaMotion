@@ -62,17 +62,17 @@ class MockCameraRepository(
 
     private suspend fun runScriptedConnect() {
         val steps = mutableSteps
-        steps.value = steps.value.copy(s1 = StepState.Active)
+        steps.value = ProvisionSteps.atStep(ProvisionSteps.STEP_SCAN)
         delay(M_SCAN_MS)
-        steps.value = steps.value.copy(s1 = StepState.Done, s2 = StepState.Active)
+        steps.value = ProvisionSteps.atStep(ProvisionSteps.STEP_KEYX)
         delay(M_KEYX_MS)
-        steps.value = steps.value.copy(s2 = StepState.Done, s3 = StepState.Active)
+        steps.value = ProvisionSteps.atStep(ProvisionSteps.STEP_CONFIRM)
         delay(M_CONFIRM_MS)
-        steps.value = steps.value.copy(s3 = StepState.Done, s4 = StepState.Active)
+        steps.value = ProvisionSteps.atStep(ProvisionSteps.STEP_WIFI)
         delay(M_WIFI_MS)
-        steps.value = steps.value.copy(s4 = StepState.Done, s5 = StepState.Active)
+        steps.value = ProvisionSteps.atStep(ProvisionSteps.STEP_TCP)
         delay(M_TCP_MS)
-        steps.value = steps.value.copy(s5 = StepState.Done, connecting = false)
+        steps.value = ProvisionSteps.completed()
         mutablePhase.value = AppPhase.Connected
     }
 
