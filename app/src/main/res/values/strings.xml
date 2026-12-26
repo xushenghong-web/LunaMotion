@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Luna 体感</string>
+
+    <!-- P1 连接页 -->
+    <string name="conn_title">Luna 体感</string>
+    <string name="device_name">Insta360 Luna Ultra</string>
+    <string name="device_sub">BLE 引导配网 · Wi-Fi TCP 控制</string>
+    <string name="step_scan">扫描相机 BLE</string>
+    <string name="step_keyx">BLE 密钥交换</string>
+    <string name="step_confirm">相机屏幕确认授权</string>
+    <string name="step_wifi">读取 Wi-Fi 凭据</string>
+    <string name="step_tcp">接入相机网络 · 建立控制会话</string>
+    <string name="btn_connect_start">开始连接</string>
+    <string name="btn_connect_running">连接中…</string>
+    <string name="btn_connect_retry">重新连接</string>
+    <string name="conn_hint">首次使用需在相机屏幕上确认授权 · 连接成功后自动进入控制页</string>
+
+    <!-- P2 体感控制页 -->
+    <string name="label_yaw">YAW</string>
+    <string name="label_pitch">PITCH</string>
+    <string name="btn_recenter">回正</string>
+    <string name="btn_flip">翻转镜头</string>
+    <string name="btn_tracking">跟踪</string>
+    <string name="zoom">变焦</string>
+    <string name="zoom_unknown">未同步</string>
+    <string name="zoom_value">%.1f×</string>
+    <string name="zoom_toggle">显示或隐藏变焦</string>
+    <string name="btn_photo">拍照</string>
+    <string name="btn_record_start">录像</string>
+    <string name="btn_record_stop">停止</string>
+    <string name="rec_pill_prefix">REC\u0020</string>
+    <string name="source_headphones">耳机</string>
+    <string name="monitor">监看</string>
+    <string name="monitor_off">监看已关闭</string>
+    <string name="monitor_loading">正在连接图传…</string>
+    <string name="monitor_retry">图传中断 · 正在恢复…</string>
+    <string name="monitor_paused">监看已暂停</string>
+    <string name="monitor_full">全屏监看</string>
+    <string name="monitor_exit">退出全屏</string>
+    <string name="monitor_controls">显示或隐藏变焦和控制</string>
+    <string name="offline_overlay">连接断开 · 重连中…</string>
+    <string name="link_connected">已连接 · Luna Ultra</string>
+    <string name="link_reconnecting">重连中…</string>
+
+    <!-- 一次性事件 toast -->
+    <string name="toast_photo_done">已拍摄</string>
+    <string name="toast_recenter_done">已回正</string>
+    <string name="toast_flip_done">镜头已翻转</string>
+    <string name="toast_record_started">开始录制</string>
+    <string name="toast_record_stopped">已停止录制</string>
+
+    <!-- 错误文案（AppError → 用户可见） -->
+    <string name="err_ble_scan">未发现相机 BLE 广播：请确认相机已开机且手机蓝牙已开启</string>
+    <string name="err_ble_gatt">BLE 连接失败：GATT 指纹不符或连接超时</string>
+    <string name="err_key_exchange">密钥交换失败：相机未提供 scheme 3 加密</string>
+    <string name="err_need_confirm">等待机主在相机屏幕上确认授权（120 秒内）</string>
+    <string name="err_auth_rejected">相机拒绝了授权请求</string>
+    <string name="err_no_credentials">未读取到 Wi-Fi 凭据</string>
+    <string name="err_wifi_connect">接入相机 Wi-Fi 失败：请在系统弹窗中确认连接</string>
+    <string name="err_tcp_connect">控制会话建立失败：相机无响应或授权未通过</string>
+    <string name="err_permission">缺少蓝牙/定位权限，无法开始</string>
+    <string name="album">相机相册</string>
+    <string name="stop_record_first">请先停止录像</string>
+    <string name="album_offline">相机连接已断开</string>
+    <string name="album_other">请重新连接原相机</string>
+    <string name="album_load_failed">相册加载失败</string>
+    <string name="album_skipped">已跳过已下载或已在队列中的素材</string>
+    <string name="album_saved">下载完成</string>
+    <string name="download_failed">下载失败，可在队列中重试</string>
+    <string name="delete_failed">部分素材未确认删除，请核对相册</string>
+    <string name="album_deleted">已从相机删除</string>
+    <string name="album_select">选择</string>
+    <string name="album_count">%1$d 项</string>
+    <string name="album_selected">已选 %1$d 项</string>
+    <string name="album_empty">相册暂无内容</string>
+    <string name="album_download">下载</string>
+    <string name="album_delete">删除</string>
+    <string name="album_cancel">取消</string>
+    <string name="album_return">返回监看</string>
+    <string name="album_back">返回</string>
+    <string name="album_recover">重试</string>
+    <string name="album_queue">下载队列</string>
+    <string name="album_confirm_title">从相机删除？</string>
+    <string name="album_confirm_desc">已选 %1$d 项，其中 %2$d 项未下载。\n将取消 %3$d 个相关下载任务，并清理未完成的临时文件。\n仅删除相机端文件，手机副本保留。此操作无法撤销。</string>
+    <string name="album_confirm">确认删除</string>
+    <string name="album_deleting">正在删除…</string>
+    <string name="album_pause">暂停</string>
+    <string name="album_continue">继续</string>
+    <string name="album_waiting">等待中</string>
+    <string name="album_running">下载中</string>
+    <string name="album_paused">已暂停</string>
+    <string name="album_failed">下载失败</string>
+    <string name="album_play">播放</string>
+    <string name="album_previous">上一项</string>
+    <string name="album_next">下一项</string>
+    <string name="album_saved_label">已下载</string>
+    <string name="album_view_queue">查看队列</string>
+    <string name="album_media_error">素材加载失败</string>
+    <string name="album_zoom_in">放大</string>
+    <string name="album_zoom_out">缩小</string>
+    <string name="album_permission">保存原片需要存储权限</string>
+</resources>
